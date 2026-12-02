@@ -1,0 +1,63 @@
+========================================================================
+FRAUD DETECTION PIPELINE: analysis
+========================================================================
+Folder:        C:\VSC_FIles\credit_card_fraud_ml\data
+Transactions:  30,430 (1.41% fraud) over 30 days
+Customers:     500 (about 61 transactions each)
+
+STEP 1: build model features for every transaction, two ways
+------------------------------------------------------------------------
+                                             NAIVE         OPTIMIZED
+                                  (lists, rescans)  (dict/deque/set)
+total time                                  0.312s            0.040s
+time per transaction                        10.3us             1.3us
+history entries examined                 9,491,536            60,307
+entries examined per txn                     311.9               2.0
+
+Speed-up: the optimized version is 7.7x faster and examines 157.4x fewer entries.
+Same answers? YES (largest difference between the two feature tables: 8.88e-15)
+
+What changed, per question the scorer asks:
+  Question                            Naive                   Optimized
+  Find the customer profile           scan a list, O(c)       dict lookup, O(1)
+  Transactions in the last hour?      rescan history, O(n)    deque window, O(1)*
+  Average amount so far?              sum the history, O(n)   running total, O(1)
+  Known device / category?            scan a list, O(k)       set lookup, O(1)
+  (c = customers, n = a customer's history, k = items in the list;
+   * amortized: each timestamp is added once and removed once)
+
+STEP 2: why a deque for the 'last hour' count?
+------------------------------------------------------------------------
+The count is a sliding window over time-ordered timestamps: new ones are added on
+the right, expired ones fall off the left. A deque does both ends in O(1). The naive
+list re-counts the whole history for every transaction (O(n) each, O(n^2) overall),
+and even a list with pop(0) must shift every remaining element on each removal.
+
+Velocity feature only, one customer, history growing (about 10 minutes apart):
+    history size       naive       deque    speed-up   same counts
+           1,000      0.020s     0.0002s         97x           yes
+           2,000      0.076s     0.0004s        195x           yes
+           4,000      0.299s     0.0008s        395x           yes
+           8,000      1.231s     0.0017s        746x           yes
+As the history doubles, the naive time typically grows about 4x (quadratic) and the deque time about 2x (linear).
+
+STEP 3: score transactions with the optimized features
+------------------------------------------------------------------------
+Trained on the first 21,301 transactions, scored the last 9,129 (156 fraud).
+Thresholds: step-up at score >= 300, decline at score >= 700 (scale 0-998).
+
+decision      APPROVE  DECLINE  STEP_UP
+                                       
+actual fraud       19      101       36
+actual legit     8838       19      116
+
+Fraud caught (step-up or decline): 137 of 156 (87.8%)
+Fraud missed (approved):           19
+Legit customers declined:          19
+Legit customers asked to step up:  116
+Precision of flags:                50.4%
+ROC AUC:                           0.965
+
+Saved scored transactions to C:\VSC_FIles\credit_card_fraud_ml\data\scored_transactions.csv
+
+Note: all data is synthetic; accuracy numbers describe this simulation only.
